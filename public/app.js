@@ -1,4 +1,19 @@
 (() => {
+  const tabAgent = document.getElementById('tab-agent');
+  const tabForm = document.getElementById('tab-form');
+  const agentPanel = document.getElementById('agent-panel');
+  const formPanel = document.getElementById('form-panel');
+
+  // Chat Agent elements
+  const chatMessagesEl = document.getElementById('chat-messages');
+  const quickRepliesEl = document.getElementById('quick-replies');
+  const chatForm = document.getElementById('chat-form');
+  const chatInput = document.getElementById('chat-input');
+  const chatSendBtn = document.getElementById('chat-send-btn');
+  const agentResetBtn = document.getElementById('agent-reset-btn');
+  const agentAlert = document.getElementById('agent-alert');
+
+  // Classic Form elements
   const form = document.getElementById('data-form');
   const submitBtn = document.getElementById('submit-btn');
   const submitSpinner = document.getElementById('submit-spinner');
@@ -37,6 +52,29 @@
 
   let isConfigured = false;
   let isPublicMode = false;
+
+  const agentState = {
+    collected: { name: null, gender: null, age: null, gmail: null },
+    awaitingConfirmation: false,
+    history: [],
+    busy: false,
+  };
+
+  function switchTab(mode) {
+    const showAgent = mode === 'agent';
+    tabAgent.classList.toggle('active', showAgent);
+    tabAgent.setAttribute('aria-selected', String(showAgent));
+    tabForm.classList.toggle('active', !showAgent);
+    tabForm.setAttribute('aria-selected', String(!showAgent));
+    agentPanel.classList.toggle('hidden', !showAgent);
+    formPanel.classList.toggle('hidden', showAgent);
+    if (showAgent) {
+      chatInput.focus();
+    }
+  }
+
+  tabAgent.addEventListener('click', () => switchTab('agent'));
+  tabForm.addEventListener('click', () => switchTab('form'));
 
   function showAlert(el, type, message, actionButton) {
     el.className = `alert alert-${type}`;
@@ -153,6 +191,187 @@
     }
   }
 
+  async function refreshSubmissions() {
+    if (isPublicMode) return;
+    try {
+      const subsRes = await fetch('/api/submissions');
+      if (subsRes.ok) {
+        const subsData = await subsRes.json();
+        renderSubmissions(subsData.submissions || []);
+      }
+    } catch {
+      // Ignore history refresh failure
+    }
+  }
+
+  // --- Chat Agent UI ---
+  function updateProgressChips() {
+    const labels = { name: 'Name', gender: 'Gender', age: 'Age', gmail: 'Gmail' };
+    for (const key of Object.keys(labels)) {
+      const chip = document.getElementById(`chip-${key}`);
+      if (!chip) continue;
+      const val = agentState.collected[key];
+      const labelEl = chip.querySelector('.chip-label');
+      if (val !== null && val !== undefined && val !== '') {
+        chip.classList.add('done');
+        labelEl.textContent = `${labels[key]}: ${val}`;
+      } else {
+        chip.classList.remove('done');
+        labelEl.textContent = labels[key];
+      }
+    }
+  }
+
+  function appendChatMessage(role, text, variant) {
+    const div = document.createElement('div');
+    if (variant === 'success') {
+      div.className = 'msg msg-success';
+    } else {
+      div.className = role === 'user' ? 'msg msg-user' : 'msg msg-assistant';
+    }
+    div.textContent = text;
+    chatMessagesEl.appendChild(div);
+    chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
+    return div;
+  }
+
+  function showTypingIndicator() {
+    const div = document.createElement('div');
+    div.className = 'msg msg-assistant msg-typing';
+    div.id = 'typing-indicator';
+    for (let i = 0; i < 3; i += 1) {
+      const dot = document.createElement('span');
+      dot.className = 'typing-dot';
+      div.appendChild(dot);
+    }
+    chatMessagesEl.appendChild(div);
+    chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
+  }
+
+  function removeTypingIndicator() {
+    const el = document.getElementById('typing-indicator');
+    if (el) el.remove();
+  }
+
+  function renderQuickReplies(items) {
+    quickRepliesEl.textContent = '';
+    if (!Array.isArray(items) || items.length === 0) {
+      quickRepliesEl.classList.add('hidden');
+      return;
+    }
+
+    quickRepliesEl.classList.remove('hidden');
+    for (const label of items) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className =
+        label === 'Confirm & Submit' || label === 'Submit Another Response'
+          ? 'quick-reply-btn primary-chip'
+          : 'quick-reply-btn';
+      btn.textContent = label;
+      btn.addEventListener('click', () => {
+        if (label === 'Submit Another Response') {
+          resetAgentConversation();
+        } else {
+          sendAgentMessage(label);
+        }
+      });
+      quickRepliesEl.appendChild(btn);
+    }
+  }
+
+  function setAgentBusy(busy) {
+    agentState.busy = busy;
+    chatInput.disabled = busy;
+    chatSendBtn.disabled = busy;
+  }
+
+  function resetAgentConversation() {
+    agentState.collected = { name: null, gender: null, age: null, gmail: null };
+    agentState.awaitingConfirmation = false;
+    agentState.history = [];
+    chatMessagesEl.textContent = '';
+    hideAlert(agentAlert);
+    updateProgressChips();
+    renderQuickReplies([]);
+    appendChatMessage(
+      'assistant',
+      "Hi! I'm your Data Collector assistant. Tell me your Name, Gender, Age, and Gmail — all at once or one step at a time.\n\nLet's start: what is your full name?"
+    );
+    chatInput.focus();
+  }
+
+  async function sendAgentMessage(rawText) {
+    const text = String(rawText || '').trim();
+    if (!text || agentState.busy) return;
+
+    hideAlert(agentAlert);
+    appendChatMessage('user', text);
+    renderQuickReplies([]);
+    chatInput.value = '';
+
+    setAgentBusy(true);
+    showTypingIndicator();
+
+    try {
+      const res = await fetch('/api/agent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: text,
+          collected: agentState.collected,
+          awaitingConfirmation: agentState.awaitingConfirmation,
+          history: agentState.history.slice(-8),
+        }),
+      });
+
+      const data = await res.json();
+      removeTypingIndicator();
+
+      if (!res.ok || !data.ok) {
+        appendChatMessage('assistant', data.error || 'Sorry, something went wrong. Please try again.');
+        return;
+      }
+
+      agentState.collected = data.collected || { name: null, gender: null, age: null, gmail: null };
+      agentState.awaitingConfirmation = Boolean(data.awaitingConfirmation);
+      agentState.history.push({ role: 'user', content: text });
+      agentState.history.push({ role: 'assistant', content: data.reply });
+      if (agentState.history.length > 16) {
+        agentState.history = agentState.history.slice(-16);
+      }
+
+      updateProgressChips();
+      appendChatMessage('assistant', data.reply, data.submitted ? 'success' : undefined);
+      renderQuickReplies(data.quickReplies || []);
+
+      if (data.needsSetup && !isPublicMode) {
+        showAlert(agentAlert, 'warn', 'Connect your Google Sheet so submissions can be saved.', {
+          label: 'Connect Google Sheet',
+          onClick: openSetupModal,
+        });
+      }
+
+      if (data.submitted) {
+        await refreshSubmissions();
+      }
+    } catch {
+      removeTypingIndicator();
+      appendChatMessage('assistant', 'Network error while reaching the server. Please try again.');
+    } finally {
+      setAgentBusy(false);
+      chatInput.focus();
+    }
+  }
+
+  chatForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    sendAgentMessage(chatInput.value);
+  });
+
+  agentResetBtn.addEventListener('click', resetAgentConversation);
+
+  // --- Setup Modal ---
   function openSetupModal() {
     hideAlert(configAlert);
     copyFeedback.textContent = '';
@@ -165,6 +384,8 @@
   }
 
   async function loadInitialState() {
+    resetAgentConversation();
+
     try {
       const [configRes, subsRes] = await Promise.all([
         fetch('/api/config'),
@@ -180,11 +401,9 @@
           connectionBtn.classList.add('hidden');
           if (cardFooter) cardFooter.classList.add('hidden');
           if (!config.configured) {
-            showAlert(
-              alertBanner,
-              'warn',
-              'This form is not connected yet. Set APPS_SCRIPT_URL in Vercel Environment Variables and redeploy.'
-            );
+            const msg = 'This form is not connected yet. Set APPS_SCRIPT_URL in Vercel Environment Variables and redeploy.';
+            showAlert(alertBanner, 'warn', msg);
+            showAlert(agentAlert, 'warn', msg);
           }
         } else {
           if (config.appsScriptUrl) {
@@ -198,12 +417,9 @@
             modalSheetLinkEl.href = config.sheetUrl;
           }
           if (!config.configured) {
-            showAlert(
-              alertBanner,
-              'warn',
-              'Finish the 1-minute Google Apps Script connection so submissions update your Sheet and send emails.',
-              { label: 'Connect Now', onClick: openSetupModal }
-            );
+            const msg = 'Finish the 1-minute Google Apps Script connection so submissions update your Sheet and send emails.';
+            showAlert(alertBanner, 'warn', msg, { label: 'Connect Now', onClick: openSetupModal });
+            showAlert(agentAlert, 'warn', msg, { label: 'Connect Now', onClick: openSetupModal });
           }
         }
       }
@@ -213,7 +429,7 @@
         renderSubmissions(subsData.submissions || []);
       }
     } catch {
-      showAlert(alertBanner, 'error', 'Could not reach the local server.');
+      showAlert(alertBanner, 'error', 'Could not reach the server.');
     }
   }
 
@@ -287,11 +503,7 @@
         data.message || 'Submitted! Google Sheet updated and email sent.'
       );
 
-      const subsRes = await fetch('/api/submissions');
-      if (subsRes.ok) {
-        const subsData = await subsRes.json();
-        renderSubmissions(subsData.submissions || []);
-      }
+      await refreshSubmissions();
     } catch {
       showAlert(alertBanner, 'error', 'Network error while submitting. Please try again.');
     } finally {
@@ -355,6 +567,7 @@
 
       setConnectionUI(true);
       hideAlert(alertBanner);
+      hideAlert(agentAlert);
       showAlert(alertBanner, 'success', 'Connected! Ready to save entries to Google Sheets and email okabhi@gmail.com.');
       closeSetupModal();
     } catch {

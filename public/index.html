@@ -19,7 +19,7 @@
           </div>
           <div>
             <h1>Data Collector</h1>
-            <p class="subtitle">Submit details to update Google Sheets &amp; notify via email</p>
+            <p class="subtitle">Chat with our assistant or use the quick form</p>
           </div>
         </div>
 
@@ -34,8 +34,104 @@
         </button>
       </header>
 
+      <nav class="mode-switcher" role="tablist" aria-label="Collection mode">
+        <button
+          type="button"
+          id="tab-agent"
+          class="mode-tab active"
+          role="tab"
+          aria-selected="true"
+          aria-controls="agent-panel"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          </svg>
+          <span>Chat Agent</span>
+        </button>
+        <button
+          type="button"
+          id="tab-form"
+          class="mode-tab"
+          role="tab"
+          aria-selected="false"
+          aria-controls="form-panel"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d="M7 9h10M7 13h6" />
+          </svg>
+          <span>Classic Form</span>
+        </button>
+      </nav>
+
       <main class="main-content">
-        <section class="card form-card" aria-labelledby="form-heading">
+        <!-- Chat Agent Panel -->
+        <section
+          id="agent-panel"
+          class="card agent-card"
+          role="tabpanel"
+          aria-labelledby="tab-agent"
+        >
+          <div class="agent-header">
+            <div class="agent-title-row">
+              <div class="agent-avatar" aria-hidden="true">AI</div>
+              <div>
+                <h2>Data Collector Agent</h2>
+                <p>Share your details in one message or answer step by step</p>
+              </div>
+            </div>
+            <button type="button" id="agent-reset-btn" class="btn btn-ghost btn-sm">
+              Reset
+            </button>
+          </div>
+
+          <div class="progress-strip" aria-label="Collected fields">
+            <div class="progress-chip" id="chip-name">
+              <span class="chip-dot"></span>
+              <span class="chip-label">Name</span>
+            </div>
+            <div class="progress-chip" id="chip-gender">
+              <span class="chip-dot"></span>
+              <span class="chip-label">Gender</span>
+            </div>
+            <div class="progress-chip" id="chip-age">
+              <span class="chip-dot"></span>
+              <span class="chip-label">Age</span>
+            </div>
+            <div class="progress-chip" id="chip-gmail">
+              <span class="chip-dot"></span>
+              <span class="chip-label">Gmail</span>
+            </div>
+          </div>
+
+          <div id="agent-alert" class="alert hidden" role="status" aria-live="polite"></div>
+
+          <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
+
+          <div id="quick-replies" class="quick-replies hidden"></div>
+
+          <form id="chat-form" class="chat-input-bar">
+            <input
+              type="text"
+              id="chat-input"
+              autocomplete="off"
+              placeholder="Type your reply (e.g. Alex, Male, 26, alex@gmail.com)..."
+              aria-label="Message to Data Collector Agent"
+              required
+            />
+            <button type="submit" id="chat-send-btn" class="btn btn-primary">
+              <span id="chat-send-text">Send</span>
+            </button>
+          </form>
+        </section>
+
+        <!-- Classic Form Panel -->
+        <section
+          id="form-panel"
+          class="card form-card hidden"
+          role="tabpanel"
+          aria-labelledby="tab-form"
+        >
           <div class="card-header">
             <h2 id="form-heading">Participant Information</h2>
             <p>All 4 fields are required.</p>

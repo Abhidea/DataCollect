@@ -206,7 +206,10 @@ test('handles setup required, config saving, and end-to-end submission forwardin
 
 const configHandler = require('../api/config');
 const submitHandler = require('../api/submit');
+const agentApiHandler = require('../api/agent');
 const { createSubmitHandler } = require('../lib/submit-handler');
+const { createAgentHandler } = require('../lib/agent-handler');
+const { processWithBuiltInAgent } = require('../lib/agent-engine');
 const submissionsHandler = require('../api/submissions');
 
 function createMockRes() {
@@ -306,5 +309,168 @@ test('returns actionable error when Apps Script responds with HTML login page', 
     assert.match(body.error, /Who has access: Anyone/i);
   } finally {
     await srv.close();
+  }
+});
+
+test('agent extracts all 4 fields from a single natural message and asks to confirm', () => {
+  const turn = processWithBuiltInAgent({
+    message: "Hi, I'm Priya Nair, 26, female, priya.nair@gmail.com",
+    collected: {},
+    awaitingConfirmation: false,
+  });
+
+  assert.equal(turn.action, 'confirm');
+  assert.equal(turn.awaitingConfirmation, true);
+  assert.deepEqual(turn.collected, {
+    name: 'Priya Nair',
+    gender: 'Female',
+    age: 26,
+    gmail: 'priya.nair@gmail.com',
+  });
+  assert.ok(turn.quickReplies.includes('Confirm & Submit'));
+});
+
+test('agent guides step-by-step, validates errors, supports edits, and submits to Apps Script', async () => {
+  assert.equal(typeof agentApiHandler, 'function');
+  const prevUrl = process.env.APPS_SCRIPT_URL;
+  process.env.APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbAgentTest/exec';
+
+  const posted = [];
+  const handler = createAgentHandler({
+    fetchImpl: async (url, init) => {
+      assert.equal(url, process.env.APPS_SCRIPT_URL);
+      posted.push(JSON.parse(init.body));
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          sheetRow: 9,
+          emailSent: true,
+          recipientEmail: RECIPIENT_EMAIL,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    },
+  });
+
+  async function send(message, state) {
+    const res = createMockRes();
+    await handler(
+      {
+        method: 'POST',
+        body: {
+          message,
+          collected: state.collected,
+          awaitingConfirmation: state.awaitingConfirmation,
+        },
+      },
+      res
+    );
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.ok, true);
+    return res.body;
+  }
+
+  try {
+    let state = { collected: {}, awaitingConfirmation: false };
+
+    state = await send('Aarav Mehta', state);
+    assert.equal(state.collected.name, 'Aarav Mehta');
+    assert.ok(state.quickReplies.includes('Male'));
+
+    state = await send('Male', state);
+    assert.equal(state.collected.gender, 'Male');
+
+    state = await send('150', state);
+    assert.equal(state.collected.age, null);
+    assert.match(state.reply, /1 and 120/);
+
+    state = await send('27', state);
+    assert.equal(state.collected.age, 27);
+
+    state = await send('aarav@yahoo.com', state);
+    assert.equal(state.collected.gmail, null);
+    assert.match(state.reply, /gmail\.com/i);
+
+    state = await send('aarav.mehta@gmail.com', state);
+    assert.equal(state.awaitingConfirmation, true);
+    assert.equal(state.collected.gmail, 'aarav.mehta@gmail.com');
+
+    // Edit age before submitting
+    state = await send('Edit Age to 28', state);
+    assert.equal(state.collected.age, 28);
+    assert.equal(state.awaitingConfirmation, true);
+
+    // Confirm and submit
+    const finalTurn = await send('Confirm & Submit', state);
+    assert.equal(finalTurn.submitted, true);
+    assert.equal(finalTurn.submission.sheetRow, 9);
+    assert.equal(posted.length, 1);
+    assert.deepEqual(posted[0], {
+      name: 'Aarav Mehta',
+      gender: 'Male',
+      age: 28,
+      gmail: 'aarav.mehta@gmail.com',
+    });
+  } finally {
+    if (prevUrl === undefined) {
+      delete process.env.APPS_SCRIPT_URL;
+    } else {
+      process.env.APPS_SCRIPT_URL = prevUrl;
+    }
+  }
+});
+
+test('agent uses Vercel AI Gateway when AI_GATEWAY_API_KEY is set and falls back on error', async () => {
+  const prevKey = process.env.AI_GATEWAY_API_KEY;
+  process.env.AI_GATEWAY_API_KEY = 'test-gateway-key';
+
+  try {
+    const aiHandler = createAgentHandler({
+      fetchImpl: async (url) => {
+        assert.equal(url, 'https://ai-gateway.vercel.sh/v1/chat/completions');
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    reply: 'Nice to meet you, Maya! What is your gender?',
+                    collected: { name: 'Maya', gender: null, age: null, gmail: null },
+                    action: 'ask',
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      },
+    });
+
+    const res1 = createMockRes();
+    await aiHandler({ method: 'POST', body: { message: 'Hey I am Maya', collected: {} } }, res1);
+    assert.equal(res1.statusCode, 200);
+    assert.equal(res1.body.mode, 'ai');
+    assert.equal(res1.body.collected.name, 'Maya');
+
+    // Fallback when AI Gateway returns 500
+    const fallbackHandler = createAgentHandler({
+      fetchImpl: async () => new Response('gateway down', { status: 500 }),
+    });
+    const res2 = createMockRes();
+    await fallbackHandler(
+      { method: 'POST', body: { message: 'Kiran, Female, 24, kiran@gmail.com', collected: {} } },
+      res2
+    );
+    assert.equal(res2.statusCode, 200);
+    assert.equal(res2.body.mode, 'built-in');
+    assert.equal(res2.body.awaitingConfirmation, true);
+    assert.equal(res2.body.collected.name, 'Kiran');
+  } finally {
+    if (prevKey === undefined) {
+      delete process.env.AI_GATEWAY_API_KEY;
+    } else {
+      process.env.AI_GATEWAY_API_KEY = prevKey;
+    }
   }
 });

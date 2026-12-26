@@ -11,6 +11,7 @@ const {
   parseAppsScriptResponse,
   sendJson,
 } = require('../lib/core');
+const { createAgentHandler } = require('../lib/agent-handler');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
@@ -113,6 +114,13 @@ function createApp(options = {}) {
   const dataDir = options.dataDir || path.join(ROOT_DIR, 'data');
   const fetchImpl = options.fetchImpl || globalThis.fetch;
   const storage = createStorage(dataDir);
+  const handleAgentRequest = createAgentHandler({
+    fetchImpl,
+    getAppsScriptUrl,
+    onSubmissionSaved(entry) {
+      storage.addSubmission(entry);
+    },
+  });
 
   function getAppsScriptUrl() {
     const saved = storage.getSavedConfig();
@@ -226,6 +234,10 @@ function createApp(options = {}) {
           ok: true,
           submissions: storage.getSubmissions(),
         });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/agent') {
+        return handleAgentRequest(req, res);
       }
 
       if (req.method === 'POST' && pathname === '/api/submit') {
