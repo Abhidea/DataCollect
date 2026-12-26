@@ -10,7 +10,7 @@ const {
   validateAppsScriptUrl,
   SHEET_ID,
   RECIPIENT_EMAIL,
-} = require('../server');
+} = require('../scripts/dev-server');
 
 function makeTempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'trialapp-test-'));
@@ -206,6 +206,7 @@ test('handles setup required, config saving, and end-to-end submission forwardin
 
 const configHandler = require('../api/config');
 const submitHandler = require('../api/submit');
+const { createSubmitHandler } = require('../lib/submit-handler');
 const submissionsHandler = require('../api/submissions');
 
 function createMockRes() {
@@ -216,19 +217,16 @@ function createMockRes() {
     setHeader(k, v) {
       this.headers[k] = v;
     },
-    status(code) {
-      this.statusCode = code;
-      return this;
-    },
-    json(payload) {
-      this.body = payload;
+    end(payload) {
+      this.body = payload ? JSON.parse(payload) : null;
       return this;
     },
   };
   return res;
 }
 
-test('Vercel API handlers work in publicMode and forward submissions', async () => {
+test('Vercel API handlers work with raw Node ServerResponse in publicMode', async () => {
+  assert.equal(typeof submitHandler, 'function');
   const prevUrl = process.env.APPS_SCRIPT_URL;
   process.env.APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbVercelTest/exec';
 
@@ -246,7 +244,7 @@ test('Vercel API handlers work in publicMode and forward submissions', async () 
     assert.deepEqual(subsRes.body.submissions, []);
 
     const forwarded = [];
-    const handler = submitHandler.createSubmitHandler(async (url, init) => {
+    const handler = createSubmitHandler(async (url, init) => {
       assert.equal(url, process.env.APPS_SCRIPT_URL);
       forwarded.push(JSON.parse(init.body));
       return new Response(

@@ -2,17 +2,17 @@ const {
   SHEET_ID,
   RECIPIENT_EMAIL,
   ALLOWED_GENDERS,
+  sendJson,
 } = require('../lib/core');
 
 module.exports = function handler(req, res) {
   if (req.method !== 'GET') {
     res.setHeader('Allow', 'GET');
-    return res.status(405).json({ ok: false, error: 'Method not allowed.' });
+    return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
   }
 
   const configured = Boolean((process.env.APPS_SCRIPT_URL || '').trim());
-  res.setHeader('Cache-Control', 'no-store');
-  return res.status(200).json({
+  return sendJson(res, 200, {
     configured,
     publicMode: true,
     sheetId: SHEET_ID,

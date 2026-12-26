@@ -9,9 +9,10 @@ const {
   validateSubmission,
   validateAppsScriptUrl,
   parseAppsScriptResponse,
-} = require('./lib/core');
+  sendJson,
+} = require('../lib/core');
 
-const ROOT_DIR = __dirname;
+const ROOT_DIR = path.resolve(__dirname, '..');
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 const APPS_SCRIPT_PATH = path.join(ROOT_DIR, 'google-apps-script', 'Code.gs');
 
@@ -105,16 +106,6 @@ function readRequestBody(req, maxBytes = 64 * 1024) {
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
-}
-
-function sendJson(res, statusCode, payload) {
-  const body = JSON.stringify(payload);
-  res.writeHead(statusCode, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(body),
-    'Cache-Control': 'no-store',
-  });
-  res.end(body);
 }
 
 function createApp(options = {}) {

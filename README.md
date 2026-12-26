@@ -19,7 +19,7 @@ Vercel automatically serves `public/` as the frontend and `api/submit.js` + `api
 ## Local Development
 
 ```bash
-node server.js
+node scripts/dev-server.js
 ```
 
 Then open **http://127.0.0.1:3000** in your browser.
@@ -43,7 +43,7 @@ node --test
 - `public/index.html`, `public/styles.css`, `public/app.js` — Form UI
 - `api/config.js`, `api/submit.js`, `api/submissions.js` — Vercel Serverless Functions
 - `lib/core.js` — Shared validation and Apps Script response parsing
-- `server.js` — Local zero-dependency HTTP server
+- `scripts/dev-server.js` — Local zero-dependency HTTP server
 - `google-apps-script/Code.gs` — Google Apps Script for Google Sheets + Gmail notification
 - `vercel.json` — Vercel static + serverless config
 - `test/server.test.js` — Automated unit and integration tests
