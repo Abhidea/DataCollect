@@ -265,16 +265,12 @@
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className =
-        label === 'Confirm & Submit' || label === 'Submit Another Response'
+        label === 'Confirm & Submit'
           ? 'quick-reply-btn primary-chip'
           : 'quick-reply-btn';
       btn.textContent = label;
       btn.addEventListener('click', () => {
-        if (label === 'Submit Another Response') {
-          resetAgentConversation();
-        } else {
-          sendAgentMessage(label);
-        }
+        sendAgentMessage(label);
       });
       quickRepliesEl.appendChild(btn);
     }
@@ -353,6 +349,7 @@
       }
 
       if (data.submitted) {
+        agentState.history = [];
         await refreshSubmissions();
       }
     } catch {

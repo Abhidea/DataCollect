@@ -404,12 +404,26 @@ test('agent guides step-by-step, validates errors, supports edits, and submits t
     const finalTurn = await send('Confirm & Submit', state);
     assert.equal(finalTurn.submitted, true);
     assert.equal(finalTurn.submission.sheetRow, 9);
+    assert.deepEqual(finalTurn.quickReplies, []);
     assert.equal(posted.length, 1);
     assert.deepEqual(posted[0], {
       name: 'Aarav Mehta',
       gender: 'Male',
       age: 28,
       gmail: 'aarav.mehta@gmail.com',
+    });
+
+    // Submitting a second time works immediately without needing a button
+    const secondConfirm = await send('Meera Rao, Female, 31, meera.rao@gmail.com', finalTurn);
+    assert.equal(secondConfirm.awaitingConfirmation, true);
+    const secondFinal = await send('Confirm & Submit', secondConfirm);
+    assert.equal(secondFinal.submitted, true);
+    assert.equal(posted.length, 2);
+    assert.deepEqual(posted[1], {
+      name: 'Meera Rao',
+      gender: 'Female',
+      age: 31,
+      gmail: 'meera.rao@gmail.com',
     });
   } finally {
     if (prevUrl === undefined) {
