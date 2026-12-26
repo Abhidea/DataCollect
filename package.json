@@ -1,0 +1,13 @@
+{
+  "name": "data-collector-app",
+  "version": "1.0.0",
+  "description": "Simple data collection web app that emails okabhi@gmail.com and updates a Google Sheet.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

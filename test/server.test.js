@@ -1,0 +1,312 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const {
+  createApp,
+  validateSubmission,
+  validateAppsScriptUrl,
+  SHEET_ID,
+  RECIPIENT_EMAIL,
+} = require('../server');
+
+function makeTempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'trialapp-test-'));
+}
+
+async function startTestServer(options = {}) {
+  const dataDir = options.dataDir || makeTempDir();
+  const server = createApp({ ...options, dataDir });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  return {
+    baseUrl,
+    dataDir,
+    async close() {
+      await new Promise((resolve) => server.close(resolve));
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    },
+  };
+}
+
+test('validateSubmission accepts valid data and normalizes fields', () => {
+  const res = validateSubmission({
+    name: '  Aarav Sharma  ',
+    gender: 'Male',
+    age: '28',
+    gmail: '  Aarav.Sharma@Gmail.com ',
+  });
+
+  assert.equal(res.valid, true);
+  assert.deepEqual(res.data, {
+    name: 'Aarav Sharma',
+    gender: 'Male',
+    age: 28,
+    gmail: 'aarav.sharma@gmail.com',
+  });
+});
+
+test('validateSubmission rejects missing/invalid fields', () => {
+  const res = validateSubmission({
+    name: '',
+    gender: 'InvalidOption',
+    age: 150,
+    gmail: 'person@yahoo.com',
+  });
+
+  assert.equal(res.valid, false);
+  assert.ok(res.errors.name);
+  assert.ok(res.errors.gender);
+  assert.ok(res.errors.age);
+  assert.ok(res.errors.gmail);
+});
+
+test('validateAppsScriptUrl validates Google Apps Script exec URLs', () => {
+  assert.equal(
+    validateAppsScriptUrl('https://script.google.com/macros/s/AKfycbx12345_abc-DEF/exec').valid,
+    true
+  );
+  assert.equal(
+    validateAppsScriptUrl('https://script.google.com/macros/u/0/s/AKfycbx12345/exec').valid,
+    true
+  );
+  assert.equal(
+    validateAppsScriptUrl('https://script.google.com/macros/s/AKfycbx12345/dev').valid,
+    false
+  );
+  assert.equal(validateAppsScriptUrl('http://example.com/exec').valid, false);
+});
+
+test('serves HTML form and pre-configured Apps Script metadata', async () => {
+  const srv = await startTestServer();
+  try {
+    const htmlRes = await fetch(`${srv.baseUrl}/`);
+    assert.equal(htmlRes.status, 200);
+    const html = await htmlRes.text();
+    assert.match(html, /id="name"/);
+    assert.match(html, /id="gender"/);
+    assert.match(html, /id="age"/);
+    assert.match(html, /id="gmail"/);
+    assert.match(html, /type="submit"/);
+
+    const configRes = await fetch(`${srv.baseUrl}/api/config`);
+    const config = await configRes.json();
+    assert.equal(config.configured, false);
+    assert.equal(config.sheetId, SHEET_ID);
+    assert.equal(config.recipientEmail, RECIPIENT_EMAIL);
+
+    const codeRes = await fetch(`${srv.baseUrl}/api/apps-script-code`);
+    const code = await codeRes.text();
+    assert.ok(code.includes(SHEET_ID));
+    assert.ok(code.includes(RECIPIENT_EMAIL));
+    assert.ok(code.includes('HtmlService.createHtmlOutput'));
+    assert.ok(code.includes('function submitForm'));
+  } finally {
+    await srv.close();
+  }
+});
+
+test('handles setup required, config saving, and end-to-end submission forwarding', async () => {
+  const receivedPosts = [];
+  const mockUrl = 'https://script.google.com/macros/s/AKfycbMockDeployment123/exec';
+
+  const mockFetch = async (url, init = {}) => {
+    if ((init.method || 'GET') === 'GET') {
+      assert.equal(url, `${mockUrl}?format=json`);
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          service: 'Data Collector Apps Script',
+          spreadsheetId: SHEET_ID,
+          recipientEmail: RECIPIENT_EMAIL,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    assert.equal(url, mockUrl);
+
+    const payload = JSON.parse(init.body);
+    receivedPosts.push(payload);
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        sheetRow: 2,
+        emailSent: true,
+        recipientEmail: RECIPIENT_EMAIL,
+        timestamp: '2026-12-24T10:30:00.000Z',
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const srv = await startTestServer({ fetchImpl: mockFetch });
+  try {
+    // Submitting before configuring returns needsSetup
+    const preSubmit = await fetch(`${srv.baseUrl}/api/submit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Priya Nair',
+        gender: 'Female',
+        age: 26,
+        gmail: 'priya.nair@gmail.com',
+      }),
+    });
+    assert.equal(preSubmit.status, 400);
+    const preBody = await preSubmit.json();
+    assert.equal(preBody.needsSetup, true);
+
+    // Save and test Apps Script URL
+    const saveRes = await fetch(`${srv.baseUrl}/api/config`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ appsScriptUrl: mockUrl }),
+    });
+    assert.equal(saveRes.status, 200);
+    const saveBody = await saveRes.json();
+    assert.equal(saveBody.ok, true);
+
+    // Submit valid form data
+    const submitRes = await fetch(`${srv.baseUrl}/api/submit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Priya Nair',
+        gender: 'Female',
+        age: 26,
+        gmail: 'priya.nair@gmail.com',
+      }),
+    });
+    assert.equal(submitRes.status, 200);
+    const submitBody = await submitRes.json();
+    assert.equal(submitBody.ok, true);
+    assert.equal(submitBody.submission.sheetRow, 2);
+    assert.equal(submitBody.submission.recipientEmail, RECIPIENT_EMAIL);
+    assert.equal(receivedPosts.length, 1);
+    assert.deepEqual(receivedPosts[0], {
+      name: 'Priya Nair',
+      gender: 'Female',
+      age: 26,
+      gmail: 'priya.nair@gmail.com',
+    });
+
+    // Submission appears in local history
+    const histRes = await fetch(`${srv.baseUrl}/api/submissions`);
+    const histBody = await histRes.json();
+    assert.equal(histBody.submissions.length, 1);
+    assert.equal(histBody.submissions[0].name, 'Priya Nair');
+  } finally {
+    await srv.close();
+  }
+});
+
+const configHandler = require('../api/config');
+const submitHandler = require('../api/submit');
+const submissionsHandler = require('../api/submissions');
+
+function createMockRes() {
+  const res = {
+    statusCode: 200,
+    headers: {},
+    body: null,
+    setHeader(k, v) {
+      this.headers[k] = v;
+    },
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(payload) {
+      this.body = payload;
+      return this;
+    },
+  };
+  return res;
+}
+
+test('Vercel API handlers work in publicMode and forward submissions', async () => {
+  const prevUrl = process.env.APPS_SCRIPT_URL;
+  process.env.APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbVercelTest/exec';
+
+  try {
+    const cfgRes = createMockRes();
+    configHandler({ method: 'GET' }, cfgRes);
+    assert.equal(cfgRes.statusCode, 200);
+    assert.equal(cfgRes.body.configured, true);
+    assert.equal(cfgRes.body.publicMode, true);
+    assert.equal(cfgRes.body.appsScriptUrl, undefined);
+
+    const subsRes = createMockRes();
+    submissionsHandler({ method: 'GET' }, subsRes);
+    assert.equal(subsRes.statusCode, 200);
+    assert.deepEqual(subsRes.body.submissions, []);
+
+    const forwarded = [];
+    const handler = submitHandler.createSubmitHandler(async (url, init) => {
+      assert.equal(url, process.env.APPS_SCRIPT_URL);
+      forwarded.push(JSON.parse(init.body));
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          sheetRow: 5,
+          emailSent: true,
+          recipientEmail: RECIPIENT_EMAIL,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    const subRes = createMockRes();
+    await handler(
+      {
+        method: 'POST',
+        body: {
+          name: 'Rohan Verma',
+          gender: 'Male',
+          age: 30,
+          gmail: 'rohan.verma@gmail.com',
+        },
+      },
+      subRes
+    );
+
+    assert.equal(subRes.statusCode, 200);
+    assert.equal(subRes.body.ok, true);
+    assert.equal(subRes.body.submission.sheetRow, 5);
+    assert.equal(forwarded.length, 1);
+  } finally {
+    if (prevUrl === undefined) {
+      delete process.env.APPS_SCRIPT_URL;
+    } else {
+      process.env.APPS_SCRIPT_URL = prevUrl;
+    }
+  }
+});
+
+test('returns actionable error when Apps Script responds with HTML login page', async () => {
+  const mockUrl = 'https://script.google.com/macros/s/AKfycbPrivateDeploy/exec';
+  const mockFetch = async () =>
+    new Response('<!DOCTYPE html><html><body>accounts.google.com ServiceLogin</body></html>', {
+      status: 200,
+      headers: { 'Content-Type': 'text/html' },
+    });
+
+  const srv = await startTestServer({ fetchImpl: mockFetch });
+  try {
+    const res = await fetch(`${srv.baseUrl}/api/config`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ appsScriptUrl: mockUrl }),
+    });
+    assert.equal(res.status, 502);
+    const body = await res.json();
+    assert.equal(body.ok, false);
+    assert.match(body.error, /Who has access: Anyone/i);
+  } finally {
+    await srv.close();
+  }
+});
